@@ -26,6 +26,24 @@ jobs:
       - name: Create Android project
         run: npx cap add android
 
+      - name: Add camera and microphone permissions
+        run: |
+          python3 - <<'PY'
+          p='android/app/src/main/AndroidManifest.xml'
+          s=open(p).read()
+          perms="""    <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
+              <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+              """
+          assert '<application' in s
+          s=s.replace('<application',perms+'<application',1)
+          open(p,'w').write(s)
+          PY
+          grep -n "uses-" android/app/src/main/AndroidManifest.xml
+
       - name: Sync web files into Android project
         run: npx cap sync android
 
