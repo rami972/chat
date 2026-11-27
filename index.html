@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e2328">
+<title>Dropline</title>
+<style>
+:root{
+  --bg:#0e2328; --panel:#143036; --raise:#1b3d44; --line:#25505a;
+  --text:#e8f1ef; --muted:#8db0aa; --amber:#ffb347; --amber-ink:#2b1a00;
+  --on:#5ee6a8; --off:#5a7a78; --bad:#ff8a7a;
+}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:10px;padding:.6em 1em;background:var(--raise)}
+button:hover{background:var(--line)}
+button.primary{background:var(--amber);color:var(--amber-ink);font-weight:650}
+button.primary:hover{filter:brightness(1.08)}
+button.ghost{background:transparent;color:var(--muted);padding:.4em .6em}
+button.ghost:hover{color:var(--text);background:var(--raise)}
+input,textarea{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:.65em .8em;width:100%;outline:none}
+input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
+.brand{font-weight:800;font-size:1.25rem;letter-spacing:-.03em}
+
+/* login */
+#login{height:100%;display:grid;place-items:center;padding:1.5rem}
+#login form{width:100%;max-width:360px;display:grid;gap:.8rem}
+#login h1{font-size:2.6rem;letter-spacing:-.05em;line-height:1}
+#login p{color:var(--muted)}
+.err{color:var(--bad);font-size:.9rem;min-height:1.2em}
+
+/* layout */
+#app{height:100%;display:grid;grid-template-columns:320px 1fr}
+#side{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+#side>header{padding:.9rem 1rem;display:flex;justify-content:space-between;align-items:center}
+#who{display:block;color:var(--muted);font-size:.85rem}
+.dot{display:inline-block;width:.6rem;height:.6rem;border-radius:50%;background:var(--off);flex:none}
+.dot.on{background:var(--on)}
+#status{font-size:.8rem;color:var(--muted);display:flex;align-items:center;gap:.4rem}
+#addForm{display:flex;gap:.5rem;padding:0 1rem}
+#addForm button{flex:none}
+#addErr{padding:.3rem 1rem 0}
+#list{list-style:none;padding:.5rem;overflow-y:auto;flex:1}
+#list li{display:flex;gap:.7rem;align-items:center;padding:.7rem;border-radius:12px;cursor:pointer}
+#list li:hover{background:var(--raise)}
+#list li.active{background:var(--raise);box-shadow:inset 3px 0 0 var(--amber)}
+#list .meta{min-width:0;flex:1}
+#list .nm{font-weight:600}
+#list .pv{color:var(--muted);font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{background:var(--amber);color:var(--amber-ink);border-radius:99px;font-size:.75rem;font-weight:700;padding:.05em .5em}
+.listEmpty{padding:1.2rem;color:var(--muted);font-size:.92rem}
+#side>footer{padding:.6rem 1rem;display:flex;gap:.5rem;border-top:1px solid var(--line)}
+
+#chat{display:flex;flex-direction:column;min-height:0;min-width:0}
+#empty{margin:auto;padding:2rem;max-width:380px;color:var(--muted);text-align:center}
+#empty b{display:block;color:var(--text);font-size:1.2rem;margin-bottom:.4rem}
+#room{display:flex;flex-direction:column;flex:1;min-height:0}
+#room>header{display:flex;align-items:center;gap:.5rem;padding:.7rem 1rem;border-bottom:1px solid var(--line);background:var(--panel)}
+#room>header .t{flex:1;min-width:0}
+#peerState{display:block;font-size:.8rem;color:var(--muted)}
+#back{display:none}
+#msgs{flex:1;overflow-y:auto;padding:1rem;display:flex;flex-direction:column;gap:.35rem}
+.msg{max-width:min(78%,520px);padding:.5rem .8rem;border-radius:16px;background:var(--raise);align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap}
+.msg.me{align-self:flex-end;background:var(--amber);color:var(--amber-ink);border-bottom-right-radius:5px}
+.msg:not(.me){border-bottom-left-radius:5px}
+.msg small{display:block;font-size:.7rem;opacity:.65;text-align:right;margin-top:.1rem;white-space:normal}
+.msg.failed{outline:1px dashed var(--bad);cursor:pointer}
+.msg.failed small{color:#7a1200;opacity:1}
+.noMsgs{margin:auto;color:var(--muted)}
+#composer{display:flex;gap:.5rem;padding:.7rem 1rem;border-top:1px solid var(--line);background:var(--panel);align-items:flex-end}
+#input{resize:none;max-height:9rem}
+
+@media(max-width:700px){
+  #app{grid-template-columns:1fr}
+  #chat{display:none}
+  body.chatting #side{display:none}
+  body.chatting #chat{display:flex}
+  #back{display:inline-block}
+  .msg{max-width:86%}
+}
+@media(prefers-reduced-motion:no-preference){
+  .msg{animation:pop .12s ease-out}
+  @keyframes pop{from{transform:scale(.96);opacity:.4}}
+}
+</style>
+</head>
+<body>
+
+<div id="login" hidden>
+  <form id="loginForm" autocomplete="off">
+    <h1 class="brand">Dropline</h1>
+    <p>Chat directly with anyone who has the app open. No account, no server storing your messages.</p>
+    <input id="nameInput" placeholder="Pick a username" maxlength="20" autocapitalize="none" spellcheck="false" aria-label="Username">
+    <div class="err" id="loginErr"></div>
+    <button class="primary">Go online</button>
+    <p style="font-size:.85rem">3–20 letters, numbers or underscores. Friends find you by this name.</p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <aside id="side">
+    <header>
+      <div><span class="brand">Dropline</span><span id="who"></span></div>
+      <span id="status"><span class="dot"></span><span id="statusText">connecting</span></span>
+    </header>
+    <form id="addForm" autocomplete="off">
+      <input id="addInput" placeholder="Find someone by username" maxlength="20" autocapitalize="none" spellcheck="false" aria-label="Find someone by username">
+      <button class="primary">Add</button>
+    </form>
+    <div class="err" id="addErr"></div>
+    <ul id="list"></ul>
+    <footer>
+      <button class="ghost" id="invite">Copy invite link</button>
+      <button class="ghost" id="logout">Change name</button>
+    </footer>
+  </aside>
+
+  <main id="chat">
+    <div id="empty"><b>Pick a chat</b>Add a friend by username, or share your invite link so they can add you.</div>
+    <section id="room" hidden>
+      <header>
+        <button class="ghost" id="back" aria-label="Back to chats">←</button>
+        <div class="t"><b id="peerName"></b><span id="peerState"></span></div>
+        <button class="ghost" id="export">Export</button>
+        <button class="ghost" id="clear">Clear</button>
+        <button class="ghost" id="remove">Remove</button>
+      </header>
+      <div id="msgs"></div>
+      <form id="composer">
+        <textarea id="input" rows="1" placeholder="Message" enterkeyhint="send" aria-label="Message"></textarea>
+        <button class="primary">Send</button>
+      </form>
+    </section>
+  </main>
+</div>
+
+<script src="./peerjs.min.js"></script>
+<script>
+(()=>{
+const PREFIX='dropline-v1-';
+const $=s=>document.querySelector(s);
+const valid=n=>/^[a-z0-9_]{3,20}$/.test(n);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+
+const store={
+  get(k,d){try{const v=localStorage.getItem('dropline:'+k);return v?JSON.parse(v):d}catch{return d}},
+  set(k,v){try{localStorage.setItem('dropline:'+k,JSON.stringify(v))}catch{}},
+  del(k){try{localStorage.removeItem('dropline:'+k)}catch{}}
+};
+
+let me=store.get('me',null);
+let contacts=store.get('contacts',[]);   // [{name, unread}]
+const msgCache={};                       // name -> [{id,from,text,ts,state}]
+let current=null, peer=null, idRetries=0, netTimer=null;
+const conns={}, pending={}, failHooks={};
+
+const saveContacts=()=>store.set('contacts',contacts);
+const getMsgs=n=>msgCache[n]||(msgCache[n]=store.get('msgs:'+n,[]));
+const saveMsgs=n=>store.set('msgs:'+n,getMsgs(n).slice(-500));
+const getContact=n=>contacts.find(c=>c.name===n);
+function ensureContact(n){
+  let c=getContact(n);
+  if(!c){c={name:n,unread:0};contacts.push(c);saveContacts();}
+  return c;
+}
+const isOnline=n=>!!(conns[n]&&conns[n].open);
+
+/* ---------- screens ---------- */
+function showLogin(err){
+  $('#app').hidden=true;$('#login').hidden=false;
+  $('#loginErr').textContent=err||'';
+  $('#nameInput').value=me||'';
+  $('#nameInput').focus();
+}
+function showApp(){
+  $('#login').hidden=true;$('#app').hidden=false;
+  $('#who').textContent='@'+me;
+  renderList();renderRoom();
+}
+function setStatus(s){
+  $('#statusText').textContent=s;
+  $('#status .dot').classList.toggle('on',s==='online');
+}
+
+/* ---------- rendering ---------- */
+function renderList(){
+  const ul=$('#list');ul.textContent='';
+  if(!contacts.length){
+    const d=document.createElement('li');d.className='listEmpty';d.style.cursor='default';
+    d.textContent='No chats yet. Type a username above and tap Add.';
+    ul.append(d);return;
+  }
+  const last=n=>{const m=getMsgs(n);return m.length?m[m.length-1].ts:0};
+  [...contacts].sort((a,b)=>last(b.name)-last(a.name)).forEach(c=>{
+    const li=document.createElement('li');
+    if(c.name===current)li.className='active';
+    const dot=document.createElement('span');dot.className='dot'+(isOnline(c.name)?' on':'');
+    const meta=document.createElement('div');meta.className='meta';
+    const nm=document.createElement('div');nm.className='nm';nm.textContent='@'+c.name;
+    const pv=document.createElement('div');pv.className='pv';
+    const m=getMsgs(c.name);pv.textContent=m.length?m[m.length-1].text:'No messages yet';
+    meta.append(nm,pv);li.append(dot,meta);
+    if(c.unread){const b=document.createElement('span');b.className='badge';b.textContent=c.unread;li.append(b)}
+    li.onclick=()=>openChat(c.name);
+    ul.append(li);
+  });
+}
+function renderRoom(){
+  document.body.classList.toggle('chatting',!!current);
+  $('#empty').hidden=!!current;$('#room').hidden=!current;
+  if(!current)return;
+  $('#peerName').textContent='@'+current;
+  $('#peerState').textContent=isOnline(current)?'Online now':'Offline. Unsent messages retry when they come online.';
+  renderMsgs();
+}
+function renderMsgs(){
+  if(!current)return;
+  const box=$('#msgs');box.textContent='';
+  const list=getMsgs(current);
+  if(!list.length){const n=document.createElement('div');n.className='noMsgs';n.textContent='Say hello.';box.append(n);return}
+  list.forEach(m=>{
+    const d=document.createElement('div');
+    d.className='msg'+(m.from==='me'?' me':'')+(m.state==='failed'?' failed':'');
+    d.append(document.createTextNode(m.text));
+    const s=document.createElement('small');
+    const t=new Date(m.ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+    s.textContent=m.from==='me'
+      ? t+(m.state==='failed'?' · not delivered, tap to retry':m.state==='delivered'?' ✓✓':m.state==='sent'?' ✓':' …')
+      : t;
+    d.append(s);
+    if(m.state==='failed')d.onclick=()=>{m.state='pending';renderMsgs();deliver(current,m)};
+    box.append(d);
+  });
+  box.scrollTop=box.scrollHeight;
+}
+
+/* ---------- messages ---------- */
+function addMsg(name,m){
+  const c=ensureContact(name);const list=getMsgs(name);
+  if(list.some(x=>x.id===m.id))return;
+  list.push(m);saveMsgs(name);
+  if(m.from==='them'&&name!==current){c.unread=(c.unread||0)+1;saveContacts();}
+  if(name===current)renderMsgs();
+  renderList();
+}
+async function deliver(name,m){
+  const c=await connectTo(name);
+  if(c){try{c.send({t:'msg',id:m.id,text:m.text});if(m.state!=='delivered')m.state='sent'}catch{m.state='failed'}}
+  else m.state='failed';
+  saveMsgs(name);if(name===current)renderMsgs();
+}
+function send(text){
+  const m={id:uid(),from:'me',text,ts:Date.now(),state:'pending'};
+  addMsg(current,m);deliver(current,m);
+}
+
+/* ---------- connections ---------- */
+function bind(c){
+  const name=c.peer.startsWith(PREFIX)?c.peer.slice(PREFIX.length):'';
+  if(!valid(name)||name===me){c.close();return}
+  const ready=()=>{
+    conns[name]=c;ensureContact(name);renderList();if(name===current)renderRoom();
+    getMsgs(name).filter(m=>m.from==='me'&&m.state==='failed').forEach(m=>deliver(name,m));
+  };
+  c.open?ready():c.on('open',ready);
+  c.on('data',d=>{
+    if(!d||typeof d!=='object')return;
+    if(d.t==='msg'&&typeof d.text==='string'&&d.text.trim()){
+      const id=String(d.id||uid()).slice(0,40);
+      addMsg(name,{id,from:'them',text:d.text.slice(0,4000),ts:Date.now()});
+      try{c.send({t:'ack',id})}catch{}
+    }else if(d.t==='ack'){
+      const m=getMsgs(name).find(x=>x.id===d.id);
+      if(m){m.state='delivered';saveMsgs(name);if(name===current)renderMsgs()}
+    }
+  });
+  c.on('close',()=>{if(conns[name]===c)delete conns[name];renderList();if(name===current)renderRoom()});
+  c.on('error',()=>{});
+}
+function connectTo(name){
+  if(isOnline(name))return Promise.resolve(conns[name]);
+  if(pending[name])return pending[name];
+  if(!peer||!peer.open)return Promise.resolve(null);
+  pending[name]=new Promise(res=>{
+    let done=false;
+    const fin=v=>{if(done)return;done=true;delete pending[name];delete failHooks[name];res(v)};
+    const c=peer.connect(PREFIX+name,{reliable:true});
+    bind(c);
+    c.on('open',()=>fin(c));
+    c.on('error',()=>fin(null));
+    failHooks[name]=()=>fin(null);
+    setTimeout(()=>fin(null),9000);
+  });
+  return pending[name];
+}
+function pingContacts(){contacts.forEach(c=>{if(!isOnline(c.name))connectTo(c.name)})}
+
+function startPeer(){
+  if(peer){try{peer.destroy()}catch{}}
+  setStatus('connecting');
+  peer=new Peer(PREFIX+me);
+  peer.on('open',()=>{idRetries=0;setStatus('online');pingContacts();renderList()});
+  peer.on('connection',bind);
+  peer.on('disconnected',()=>{setStatus('reconnecting');setTimeout(()=>{try{peer.reconnect()}catch{}},2000)});
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id'){
+      if(idRetries++<3){setStatus('reconnecting');setTimeout(startPeer,4000)}
+      else{stopPeer();showLogin('That username is in use right now. Pick another, or close the other tab or device using it.')}
+    }else if(e.type==='peer-unavailable'){
+      const m=/dropline-v1-([a-z0-9_]+)/.exec(e.message||'');
+      if(m&&failHooks[m[1]])failHooks[m[1]]();
+      const f=$('#addErr');if(m&&f.dataset.for===m[1])f.textContent='@'+m[1]+' is not online right now. They are added; messages will send when they open the app.';
+    }else if(['network','server-error','socket-error','socket-closed'].includes(e.type)){
+      setStatus('offline');clearTimeout(netTimer);netTimer=setTimeout(startPeer,5000);
+    }
+  });
+}
+function stopPeer(){
+  clearTimeout(netTimer);
+  Object.values(conns).forEach(c=>{try{c.close()}catch{}});
+  Object.keys(conns).forEach(k=>delete conns[k]);
+  if(peer){try{peer.destroy()}catch{}peer=null}
+}
+
+/* ---------- actions ---------- */
+function openChat(name){
+  current=name;const c=ensureContact(name);c.unread=0;saveContacts();
+  renderList();renderRoom();
+  connectTo(name);
+  if(matchMedia('(min-width:701px)').matches)$('#input').focus();
+}
+function addContact(raw,fromLink){
+  const n=raw.trim().toLowerCase().replace(/^@/,'');
+  const err=$('#addErr');err.dataset.for=n;err.textContent='';
+  if(!valid(n)){err.textContent='Usernames are 3–20 letters, numbers or underscores.';return}
+  if(n===me){err.textContent='That is your own username.';return}
+  openChat(n);
+}
+
+$('#loginForm').onsubmit=e=>{
+  e.preventDefault();
+  const n=$('#nameInput').value.trim().toLowerCase().replace(/^@/,'');
+  if(!valid(n)){$('#loginErr').textContent='Use 3–20 letters, numbers or underscores.';return}
+  me=n;store.set('me',me);idRetries=0;
+  showApp();startPeer();
+};
+$('#logout').onclick=()=>{stopPeer();current=null;showLogin('')};
+$('#addForm').onsubmit=e=>{e.preventDefault();addContact($('#addInput').value);$('#addInput').value=''};
+$('#invite').onclick=async()=>{
+  const link=location.href.split('#')[0]+'#add='+me;
+  try{await navigator.clipboard.writeText(link);$('#invite').textContent='Link copied'}
+  catch{prompt('Copy your invite link:',link)}
+  setTimeout(()=>$('#invite').textContent='Copy invite link',1800);
+};
+$('#back').onclick=()=>{current=null;renderList();renderRoom()};
+$('#composer').onsubmit=e=>{
+  e.preventDefault();
+  const t=$('#input').value.trim();if(!t||!current)return;
+  send(t.slice(0,4000));$('#input').value='';$('#input').style.height='auto';
+};
+$('#input').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('#composer').requestSubmit()}
+});
+$('#input').addEventListener('input',e=>{
+  const t=e.target;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,144)+'px';
+});
+$('#export').onclick=()=>{
+  const blob=new Blob([JSON.stringify(getMsgs(current),null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download='chat-'+current+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+$('#clear').onclick=()=>{
+  if(!confirm('Delete all saved messages with @'+current+' from this device?'))return;
+  msgCache[current]=[];saveMsgs(current);renderMsgs();renderList();
+};
+$('#remove').onclick=()=>{
+  if(!confirm('Remove @'+current+' and their saved messages from this device?'))return;
+  const n=current;
+  if(conns[n]){try{conns[n].close()}catch{}delete conns[n]}
+  contacts=contacts.filter(c=>c.name!==n);saveContacts();
+  delete msgCache[n];store.del('msgs:'+n);
+  current=null;renderList();renderRoom();
+};
+
+/* ---------- boot ---------- */
+setInterval(()=>{if(peer&&peer.open)pingContacts()},20000);
+addEventListener('beforeunload',()=>{try{peer&&peer.destroy()}catch{}});
+const linkMatch=/^#add=([a-z0-9_]{3,20})$/i.exec(location.hash);
+const linked=linkMatch?linkMatch[1].toLowerCase():null;
+if(linkMatch)history.replaceState(null,'',location.pathname+location.search);
+
+if(me&&valid(me)){
+  showApp();startPeer();
+  if(linked&&linked!==me)openChat(linked);
+}else{
+  me=null;showLogin('');
+  if(linked)$('#loginErr').textContent='Pick a username to start chatting with @'+linked+'.';
+  const orig=$('#loginForm').onsubmit;
+  $('#loginForm').onsubmit=e=>{orig(e);if(me&&linked&&linked!==me)openChat(linked)};
+}
+})();
+</script>
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+  const App=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.App;
+  if(!App)return;
+  App.addListener('backButton',()=>{
+    if(document.body.classList.contains('chatting'))document.getElementById('back').click();
+    else App.exitApp();
+  });
+});
+</script>
+</body>
+</html>

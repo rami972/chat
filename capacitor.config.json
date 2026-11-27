@@ -1,0 +1,12 @@
+{
+  "appId": "com.dropline.chat",
+  "appName": "Dropline",
+  "webDir": "www",
+  "backgroundColor": "#0e2328",
+  "android": {
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
