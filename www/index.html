@@ -106,6 +106,24 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
 .cbtn.end:hover{background:#f2575c}.cbtn.acc:hover{background:#3ad383}
 .cbtn.end svg{transform:rotate(135deg)}
 
+#composer .ico{flex:none}
+#composer textarea{flex:1;min-width:0}
+.att{display:grid;gap:.35rem}
+.att img{display:block;width:min(260px,70vw);max-width:100%;border-radius:10px;cursor:zoom-in;background:rgba(0,0,0,.15)}
+.att video{width:min(280px,70vw);max-width:100%;border-radius:10px;background:#000}
+.att audio{width:min(240px,64vw);max-width:100%;height:40px}
+.att .vd{font-size:.8rem;opacity:.75}
+.chip{display:flex;gap:.6rem;align-items:center;color:inherit;text-decoration:none;min-width:0}
+.chip svg{width:1.6rem;height:1.6rem;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.chip span{min-width:0;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip i{display:block;font-style:normal;font-size:.75rem;opacity:.7}
+#recBar{display:flex;gap:.6rem;align-items:center;padding:.7rem 1rem;border-top:1px solid var(--line);background:var(--panel)}
+#recBar .grow{flex:1;color:var(--muted)}
+.recDot{width:.7rem;height:.7rem;border-radius:50%;background:#e5484d}
+#lb{position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.92);display:grid;place-items:center;padding:1rem;cursor:zoom-out}
+#lb img{max-width:100%;max-height:100%;object-fit:contain}
+@media(prefers-reduced-motion:no-preference){.recDot{animation:blink 1s infinite}@keyframes blink{50%{opacity:.25}}}
+
 @media(max-width:700px){
   #app{grid-template-columns:1fr}
   #chat{display:none}
@@ -174,9 +192,17 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
       </header>
       <div id="msgs"></div>
       <form id="composer">
+        <button type="button" class="ghost ico" id="attach" aria-label="Attach a file" data-i="paperclip"></button>
         <textarea id="input" rows="1" placeholder="Message" enterkeyhint="send" aria-label="Message"></textarea>
+        <button type="button" class="ghost ico" id="micBtn" aria-label="Record a voice message" data-i="mic"></button>
         <button class="primary">Send</button>
       </form>
+      <div id="recBar" hidden>
+        <span class="recDot"></span><b id="recTime">0:00</b><span class="grow">Recording voice message</span>
+        <button class="ghost ico" id="recCancel" aria-label="Discard recording" data-i="trash"></button>
+        <button class="primary" id="recSend">Send</button>
+      </div>
+      <input type="file" id="fileInput" multiple hidden>
     </section>
   </main>
 </div>
@@ -196,6 +222,7 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
   </div>
 </div>
 <div id="toast" hidden></div>
+<div id="lb" hidden><img id="lbImg" alt=""></div>
 
 <script>
 (()=>{
@@ -204,6 +231,11 @@ const DB='https://redin-4466a-default-rtdb.firebaseio.com';
 // Passwords are stored as plain strings for now. To hash later, change only this function
 // (for example SHA-256 via crypto.subtle) and every login/signup will use it.
 const hashPw=p=>p;
+// Cloudinary (files and voice messages). Unsigned uploads need an unsigned upload preset
+// with this exact name: Cloudinary Settings > Upload > Upload presets > Add, Signing mode: Unsigned.
+const CLOUD='ynfhp25z';
+const UPLOAD_PRESET='dropline_unsigned';
+const MAX_MB=100;
 // Calls use WebRTC. STUN alone works on most home and Wi-Fi networks. For calls over
 // mobile data or strict networks, add a TURN server below (media is relayed through it).
 const ICE_SERVERS=[
@@ -294,7 +326,8 @@ function startChat(n){
   c.stop=listen('chats/'+pairKey(me,n),tree=>{
     const arr=Object.entries(isObj(tree)?tree:{})
       .filter(([,m])=>isObj(m)&&(m.from===me||m.from===n))
-      .map(([id,m])=>({id,from:m.from,text:String(m.text||''),ts:Number(m.ts)||0,sys:!!m.sys}))
+      .map(([id,m])=>({id,from:m.from,text:String(m.text||''),ts:Number(m.ts)||0,sys:!!m.sys,
+        att:isObj(m.att)&&typeof m.att.url==='string'?{url:m.att.url,name:String(m.att.name||'').slice(0,120),size:Number(m.att.size)||0,kind:['image','video','audio','voice','file'].includes(m.att.kind)?m.att.kind:'file',dur:Number(m.att.dur)||0}:null}))
       .sort((a,b)=>a.ts-b.ts||(a.id<b.id?-1:1));
     c.list=arr;store.set('msgs:'+n,arr.slice(-300));
     if(n===current){markRead(n);renderMsgs()}
@@ -342,31 +375,50 @@ function renderRoom(){
   $('#peerName').textContent='@'+current;
   renderMsgs();
 }
+const msgSig=m=>[m.id,m.state,m.text,(m.att&&m.att.url)||''].join('|');
+const timeStr=ts=>new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+function stampText(m,t){
+  if(m.sys||m.from!==me)return t;
+  return t+(m.state==='failed'?' · not sent, tap to retry'
+    :m.state==='sent'?' ✓'
+    :m.state==='uploading'?' · uploading '+(m.pct||0)+'%'
+    :' …');
+}
+function buildMsg(m){
+  const mine=m.from===me;
+  const d=document.createElement('div');
+  d.className='msg'+(m.sys?' sys':mine?' me':'')+(m.state==='failed'?' failed':'');
+  d.dataset.sig=msgSig(m);
+  if(m.att&&!m.sys)d.append(attNode(m));else d.append(document.createTextNode(m.text));
+  const s=document.createElement('small');
+  s.textContent=stampText(m,timeStr(m.ts));
+  m._s=s;d.append(s);
+  if(m.state==='failed')d.onclick=()=>retrySend(current,m);
+  return d;
+}
 function renderMsgs(){
   if(!current)return;
-  const box=$('#msgs');box.textContent='';
+  const box=$('#msgs');
+  if(box.dataset.chat!==current){box.textContent='';box.dataset.chat=current}
   const list=viewList(current);
-  if(!list.length){const d=document.createElement('div');d.className='noMsgs';d.textContent='Say hello.';box.append(d);return}
-  list.forEach(m=>{
-    const mine=m.from===me;
-    const d=document.createElement('div');
-    d.className='msg'+(m.sys?' sys':mine?' me':'')+(m.state==='failed'?' failed':'');
-    d.append(document.createTextNode(m.text));
-    const s=document.createElement('small');
-    const t=new Date(m.ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-    s.textContent=m.sys?t:mine?t+(m.state==='failed'?' · not sent, tap to retry':m.state==='sent'?' ✓':' …'):t;
-    d.append(s);
-    if(m.state==='failed')d.onclick=()=>{m.state='pending';renderMsgs();push(current,m)};
-    box.append(d);
-  });
-  box.scrollTop=box.scrollHeight;
+  if(!list.length){
+    box.textContent='';
+    const d=document.createElement('div');d.className='noMsgs';d.textContent='Say hello.';box.append(d);
+    return;
+  }
+  // Keep unchanged messages in place (so a playing voice message is not interrupted)
+  const kids=[...box.children];let i=0;
+  while(i<kids.length&&i<list.length&&kids[i].dataset.sig===msgSig(list[i]))i++;
+  kids.slice(i).forEach(k=>k.remove());
+  list.slice(i).forEach(m=>box.append(buildMsg(m)));
+  if(i<list.length)box.scrollTop=box.scrollHeight;
 }
 
 /* ---------- actions ---------- */
 async function push(n,m){
   try{
     await db('PATCH','',{
-      [`chats/${pairKey(me,n)}/${m.id}`]:{from:me,to:n,text:m.text,ts:m.ts,...(m.sys?{sys:true}:{})},
+      [`chats/${pairKey(me,n)}/${m.id}`]:{from:me,to:n,text:m.text,ts:m.ts,...(m.sys?{sys:true}:{}),...(m.att&&m.att.url?{att:{url:m.att.url,name:String(m.att.name||'').slice(0,120),size:m.att.size||0,kind:m.att.kind,dur:m.att.dur||0}}:{})},
       [`contacts/${me}/${n}`]:true,
       [`contacts/${n}/${me}`]:true
     });
@@ -439,6 +491,7 @@ function enter(){
 }
 function signOut(){
   if(call)hangup();
+  stopRec(true);
   stopIncoming&&stopIncoming();stopIncoming=null;seenCalls.clear();
   stopContacts&&stopContacts();stopContacts=null;
   Object.keys(chats).forEach(stopChat);
@@ -459,6 +512,9 @@ const ICON={
   mic:'<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
   'mic-off':'<line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/>',
   flip:'<path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/>',
+  paperclip:'<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  trash:'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
+  file:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
   more:'<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>'
 };
 const svg=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
@@ -770,6 +826,140 @@ $('#callV').onclick=()=>startCall('video');
 $('#more').onclick=e=>{e.stopPropagation();$('#menu').hidden=!$('#menu').hidden};
 $('#menu').addEventListener('click',()=>{$('#menu').hidden=true});
 document.addEventListener('click',e=>{if(!e.target.closest('.menuWrap'))$('#menu').hidden=true});
+
+/* ---------- files and voice messages (Cloudinary) ---------- */
+const MAX_BYTES=MAX_MB*1024*1024;
+const safeUrl=u=>typeof u==='string'&&u.startsWith(`https://res.cloudinary.com/${CLOUD}/`);
+const thumb=u=>u.includes('/upload/')?u.replace('/upload/','/upload/c_limit,w_480,q_auto,f_auto/'):u;
+const dlUrl=u=>u.includes('/upload/')?u.replace('/upload/','/upload/fl_attachment/'):u;
+const fmtSize=b=>b<1024?b+' B':b<1048576?Math.round(b/1024)+' KB':(b/1048576).toFixed(1)+' MB';
+const attLabel=(k,name)=>k==='voice'?'Voice message':k==='image'?'Photo':k==='video'?'Video':k==='audio'?'Audio: '+name:'File: '+name;
+
+function openLightbox(src){$('#lbImg').src=src;$('#lb').hidden=false}
+function attNode(m){
+  const a=m.att,wrap=document.createElement('div');wrap.className='att';
+  const remote=a.url&&safeUrl(a.url)?a.url:'';
+  const src=remote||a.local||'';
+  if(a.kind==='image'&&src){
+    const img=new Image();img.loading='lazy';img.alt=a.name||'Photo';img.src=remote?thumb(remote):src;
+    img.onclick=()=>openLightbox(src);wrap.append(img);
+  }else if(a.kind==='video'&&src){
+    const v=document.createElement('video');v.controls=true;v.preload='metadata';v.playsInline=true;v.src=src;wrap.append(v);
+  }else if((a.kind==='voice'||a.kind==='audio')&&src){
+    const au=document.createElement('audio');au.controls=true;au.preload='metadata';au.src=src;wrap.append(au);
+    if(a.kind==='voice'&&a.dur){const d=document.createElement('div');d.className='vd';d.textContent='Voice message · '+fmt(a.dur);wrap.append(d)}
+  }else{
+    const chip=document.createElement(remote?'a':'div');chip.className='chip';
+    if(remote){chip.href=dlUrl(remote);chip.target='_blank';chip.rel='noopener'}
+    const ic=document.createElement('span');ic.style.display='contents';ic.innerHTML=svg('file');
+    const t=document.createElement('span');t.textContent=a.name||'File';
+    const sz=document.createElement('i');sz.textContent=a.size?fmtSize(a.size):'';
+    t.append(sz);chip.append(ic.firstChild,t);wrap.append(chip);
+  }
+  return wrap;
+}
+
+function uploadToCloudinary(file,onPct){
+  return new Promise((resolve,reject)=>{
+    const fd=new FormData();fd.append('file',file);fd.append('upload_preset',UPLOAD_PRESET);
+    const x=new XMLHttpRequest();
+    x.open('POST',`https://api.cloudinary.com/v1_1/${CLOUD}/auto/upload`);
+    x.upload.onprogress=e=>{if(e.lengthComputable)onPct(Math.round(e.loaded/e.total*100))};
+    x.onload=()=>{
+      let r={};try{r=JSON.parse(x.responseText)}catch{}
+      if(x.status>=200&&x.status<300&&r.secure_url)resolve(r);
+      else reject(new Error((r.error&&r.error.message)||'Upload failed'));
+    };
+    x.onerror=()=>reject(new Error('Network error while uploading'));
+    x.send(fd);
+  });
+}
+async function doUpload(n,m){
+  m.state='uploading';m.pct=0;
+  if(n===current)renderMsgs();
+  try{
+    const r=await uploadToCloudinary(m.file,p=>{
+      m.pct=p;if(m._s&&m._s.isConnected)m._s.textContent=stampText(m,timeStr(m.ts));
+    });
+    m.att.url=r.secure_url;m.att.size=r.bytes||m.att.size;
+    m.state='pending';
+    await push(n,m);
+  }catch(e){
+    m.state='failed';toast(e.message||'Upload failed');
+    if(n===current)renderMsgs();
+  }
+}
+async function sendFile(file,opts={}){
+  const n=opts.chat||current;if(!n)return;
+  if(file.size>MAX_BYTES){toast('That file is over '+MAX_MB+' MB.');return}
+  const t=file.type||'';
+  const kind=opts.voice?'voice':t.startsWith('image/')?'image':t.startsWith('video/')?'video':t.startsWith('audio/')?'audio':'file';
+  const media=kind!=='file';
+  const m={id:uid(),from:me,to:n,text:attLabel(kind,file.name),ts:Date.now(),state:'uploading',pct:0,file,
+    att:{kind,name:file.name,size:file.size,dur:opts.dur||0,local:media?URL.createObjectURL(file):''}};
+  (pendingMsgs[n]=pendingMsgs[n]||[]).push(m);
+  await doUpload(n,m);
+}
+function retrySend(n,m){
+  if(m.att&&m.file&&!m.att.url)doUpload(n,m);
+  else{m.state='pending';if(n===current)renderMsgs();push(n,m)}
+}
+
+let rec=null, recBusy=false;
+async function startRec(){
+  if(!current||rec||recBusy)return;
+  if(call){toast('Finish your call before recording');return}
+  if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder)){toast('Voice messages are not supported on this device');return}
+  recBusy=true;
+  try{
+    let stream;
+    try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}
+    catch(e){toast(mediaMsg(e,'audio'));return}
+    const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus'].find(t=>MediaRecorder.isTypeSupported(t))||'';
+    const mr=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+    const r=rec={mr,chunks:[],t0:Date.now(),tick:null,cancel:false,chat:current,mime:mr.mimeType||mime||'audio/webm'};
+    mr.ondataavailable=e=>{if(e.data&&e.data.size)r.chunks.push(e.data)};
+    mr.onstop=()=>{
+      clearInterval(r.tick);stream.getTracks().forEach(t=>t.stop());
+      $('#recBar').hidden=true;$('#composer').hidden=false;
+      if(rec===r)rec=null;
+      const dur=Math.round((Date.now()-r.t0)/1000);
+      if(r.cancel||!r.chunks.length)return;
+      if(dur<1){toast('Recording too short');return}
+      const type=r.mime.split(';')[0]||'audio/webm';
+      const ext=type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm';
+      const file=new File([new Blob(r.chunks,{type})],`voice-${Date.now()}.${ext}`,{type});
+      sendFile(file,{voice:true,dur,chat:r.chat});
+    };
+    $('#composer').hidden=true;$('#recBar').hidden=false;$('#recTime').textContent='0:00';
+    r.tick=setInterval(()=>{
+      const s=(Date.now()-r.t0)/1000;$('#recTime').textContent=fmt(s);
+      if(s>=600)stopRec(false);
+    },500);
+    mr.start();
+  }finally{recBusy=false}
+}
+function stopRec(cancel){
+  if(!rec)return;
+  rec.cancel=cancel;
+  if(rec.mr.state!=='inactive')rec.mr.stop();
+}
+
+$('#attach').onclick=()=>$('#fileInput').click();
+$('#fileInput').onchange=e=>{[...e.target.files].forEach(f=>sendFile(f));e.target.value=''};
+$('#micBtn').onclick=startRec;
+$('#recCancel').onclick=()=>stopRec(true);
+$('#recSend').onclick=()=>stopRec(false);
+$('#lb').onclick=()=>{$('#lb').hidden=true;$('#lbImg').src=''};
+$('#input').addEventListener('paste',e=>{
+  const fs=[...((e.clipboardData&&e.clipboardData.files)||[])];
+  if(fs.length){e.preventDefault();fs.forEach(f=>sendFile(f))}
+});
+$('#room').addEventListener('dragover',e=>e.preventDefault());
+$('#room').addEventListener('drop',e=>{
+  e.preventDefault();
+  [...((e.dataTransfer&&e.dataTransfer.files)||[])].forEach(f=>sendFile(f));
+});
 
 /* ---------- events ---------- */
 $('#loginForm').onsubmit=e=>{e.preventDefault();auth('login')};
