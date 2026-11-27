@@ -19,6 +19,7 @@ body{background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-syst
 button,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;border-radius:10px;padding:.6em 1em;background:var(--raise)}
 button:hover{background:var(--line)}
+button:disabled{opacity:.6;cursor:default}
 button.primary{background:var(--amber);color:var(--amber-ink);font-weight:650}
 button.primary:hover{filter:brightness(1.08)}
 button.ghost{background:transparent;color:var(--muted);padding:.4em .6em}
@@ -27,14 +28,13 @@ input,textarea{background:var(--bg);border:1px solid var(--line);border-radius:1
 input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
 .brand{font-weight:800;font-size:1.25rem;letter-spacing:-.03em}
 
-/* login */
 #login{height:100%;display:grid;place-items:center;padding:1.5rem}
 #login form{width:100%;max-width:360px;display:grid;gap:.8rem}
 #login h1{font-size:2.6rem;letter-spacing:-.05em;line-height:1}
 #login p{color:var(--muted)}
+.row{display:flex;gap:.6rem}.row button{flex:1}
 .err{color:var(--bad);font-size:.9rem;min-height:1.2em}
 
-/* layout */
 #app{height:100%;display:grid;grid-template-columns:320px 1fr}
 #side{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 #side>header{padding:.9rem 1rem;display:flex;justify-content:space-between;align-items:center}
@@ -49,11 +49,12 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
 #list li{display:flex;gap:.7rem;align-items:center;padding:.7rem;border-radius:12px;cursor:pointer}
 #list li:hover{background:var(--raise)}
 #list li.active{background:var(--raise);box-shadow:inset 3px 0 0 var(--amber)}
+.av{width:2.4rem;height:2.4rem;border-radius:50%;background:var(--line);display:grid;place-items:center;font-weight:700;flex:none}
 #list .meta{min-width:0;flex:1}
 #list .nm{font-weight:600}
 #list .pv{color:var(--muted);font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .badge{background:var(--amber);color:var(--amber-ink);border-radius:99px;font-size:.75rem;font-weight:700;padding:.05em .5em}
-.listEmpty{padding:1.2rem;color:var(--muted);font-size:.92rem}
+.listEmpty{padding:1.2rem;color:var(--muted);font-size:.92rem;cursor:default}
 #side>footer{padding:.6rem 1rem;display:flex;gap:.5rem;border-top:1px solid var(--line)}
 
 #chat{display:flex;flex-direction:column;min-height:0;min-width:0}
@@ -62,7 +63,6 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
 #room{display:flex;flex-direction:column;flex:1;min-height:0}
 #room>header{display:flex;align-items:center;gap:.5rem;padding:.7rem 1rem;border-bottom:1px solid var(--line);background:var(--panel)}
 #room>header .t{flex:1;min-width:0}
-#peerState{display:block;font-size:.8rem;color:var(--muted)}
 #back{display:none}
 #msgs{flex:1;overflow-y:auto;padding:1rem;display:flex;flex-direction:column;gap:.35rem}
 .msg{max-width:min(78%,520px);padding:.5rem .8rem;border-radius:16px;background:var(--raise);align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -94,11 +94,15 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
 <div id="login" hidden>
   <form id="loginForm" autocomplete="off">
     <h1 class="brand">Dropline</h1>
-    <p>Chat directly with anyone who has the app open. No account, no server storing your messages.</p>
-    <input id="nameInput" placeholder="Pick a username" maxlength="20" autocapitalize="none" spellcheck="false" aria-label="Username">
+    <p>Pick a username and password. Friends find you by username.</p>
+    <input id="nameInput" placeholder="Username" maxlength="20" autocapitalize="none" spellcheck="false" aria-label="Username">
+    <input id="pwInput" type="password" placeholder="Password" maxlength="64" aria-label="Password">
     <div class="err" id="loginErr"></div>
-    <button class="primary">Go online</button>
-    <p style="font-size:.85rem">3–20 letters, numbers or underscores. Friends find you by this name.</p>
+    <div class="row">
+      <button class="primary" id="loginBtn">Log in</button>
+      <button type="button" id="signupBtn">Create account</button>
+    </div>
+    <p style="font-size:.85rem">Usernames: 3–20 letters, numbers or underscores.</p>
   </form>
 </div>
 
@@ -116,7 +120,7 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
     <ul id="list"></ul>
     <footer>
       <button class="ghost" id="invite">Copy invite link</button>
-      <button class="ghost" id="logout">Change name</button>
+      <button class="ghost" id="logout">Sign out</button>
     </footer>
   </aside>
 
@@ -125,7 +129,7 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
     <section id="room" hidden>
       <header>
         <button class="ghost" id="back" aria-label="Back to chats">←</button>
-        <div class="t"><b id="peerName"></b><span id="peerState"></span></div>
+        <div class="t"><b id="peerName"></b></div>
         <button class="ghost" id="export">Export</button>
         <button class="ghost" id="clear">Clear</button>
         <button class="ghost" id="remove">Remove</button>
@@ -139,75 +143,136 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
   </main>
 </div>
 
-<script src="./peerjs.min.js"></script>
 <script>
 (()=>{
-const PREFIX='dropline-v1-';
+/* ================= CONFIG ================= */
+const DB='https://redin-4466a-default-rtdb.firebaseio.com';
+// Passwords are stored as plain strings for now. To hash later, change only this function
+// (for example SHA-256 via crypto.subtle) and every login/signup will use it.
+const hashPw=p=>p;
+/* ========================================== */
+
 const $=s=>document.querySelector(s);
 const valid=n=>/^[a-z0-9_]{3,20}$/.test(n);
-const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-
+const isObj=v=>v!==null&&typeof v==='object';
+const pairKey=(a,b)=>[a,b].sort().join('~');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const store={
   get(k,d){try{const v=localStorage.getItem('dropline:'+k);return v?JSON.parse(v):d}catch{return d}},
   set(k,v){try{localStorage.setItem('dropline:'+k,JSON.stringify(v))}catch{}},
   del(k){try{localStorage.removeItem('dropline:'+k)}catch{}}
 };
 
-let me=store.get('me',null);
-let contacts=store.get('contacts',[]);   // [{name, unread}]
-const msgCache={};                       // name -> [{id,from,text,ts,state}]
-let current=null, peer=null, idRetries=0, netTimer=null;
-const conns={}, pending={}, failHooks={};
-
-const saveContacts=()=>store.set('contacts',contacts);
-const getMsgs=n=>msgCache[n]||(msgCache[n]=store.get('msgs:'+n,[]));
-const saveMsgs=n=>store.set('msgs:'+n,getMsgs(n).slice(-500));
-const getContact=n=>contacts.find(c=>c.name===n);
-function ensureContact(n){
-  let c=getContact(n);
-  if(!c){c={name:n,unread:0};contacts.push(c);saveContacts();}
-  return c;
+/* ---------- Realtime Database over REST ---------- */
+async function db(method,path,body){
+  const r=await fetch(`${DB}/${path}.json`,{method,body:body===undefined?undefined:JSON.stringify(body)});
+  if(!r.ok){const e=new Error('db '+r.status);e.status=r.status;throw e}
+  return r.json();
 }
-const isOnline=n=>!!(conns[n]&&conns[n].open);
+function listen(path,cb,onState){
+  let tree=null;
+  const put=(p,data)=>{
+    if(p==='/'){tree=data;return}
+    const keys=p.split('/').filter(Boolean);
+    if(!isObj(tree))tree={};
+    let o=tree;
+    for(let i=0;i<keys.length-1;i++){if(!isObj(o[keys[i]]))o[keys[i]]={};o=o[keys[i]]}
+    const k=keys[keys.length-1];
+    if(data===null)delete o[k];else o[k]=data;
+  };
+  const es=new EventSource(`${DB}/${path}.json`);
+  es.addEventListener('put',e=>{const m=JSON.parse(e.data);put(m.path,m.data);cb(tree)});
+  es.addEventListener('patch',e=>{
+    const m=JSON.parse(e.data);const base=m.path==='/'?'':m.path;
+    for(const [k,v] of Object.entries(m.data||{}))put(base+'/'+k,v);
+    cb(tree);
+  });
+  es.onopen=()=>onState&&onState(true);
+  es.onerror=()=>onState&&onState(false);
+  return()=>es.close();
+}
+
+/* ---------- state ---------- */
+let me=store.get('me',null);
+let current=null, contactNames=[], stopContacts=null, wantAdd=null;
+const chats={};            // name -> {list, stop}
+const pendingMsgs={};      // name -> unsent/unconfirmed messages
+const lastRead=store.get('lastRead',{});
 
 /* ---------- screens ---------- */
 function showLogin(err){
   $('#app').hidden=true;$('#login').hidden=false;
   $('#loginErr').textContent=err||'';
-  $('#nameInput').value=me||'';
+  $('#nameInput').value=me||'';$('#pwInput').value='';
   $('#nameInput').focus();
 }
-function showApp(){
-  $('#login').hidden=true;$('#app').hidden=false;
-  $('#who').textContent='@'+me;
-  renderList();renderRoom();
+function setStatus(ok){
+  $('#statusText').textContent=ok?'online':'reconnecting';
+  $('#status .dot').classList.toggle('on',ok);
 }
-function setStatus(s){
-  $('#statusText').textContent=s;
-  $('#status .dot').classList.toggle('on',s==='online');
+
+/* ---------- chat data ---------- */
+function viewList(n){
+  const c=chats[n];const base=c?c.list:[];
+  const ids=new Set(base.map(m=>m.id));
+  const p=(pendingMsgs[n]||[]).filter(m=>!ids.has(m.id));
+  pendingMsgs[n]=p;
+  return base.map(m=>({...m,state:'sent'})).concat(p);
+}
+function unread(n){
+  const c=chats[n];if(!c||n===current)return 0;
+  const lr=lastRead[n]||0;
+  return c.list.filter(m=>m.from===n&&m.ts>lr).length;
+}
+function markRead(n){
+  const c=chats[n];if(!c||!c.list.length)return;
+  lastRead[n]=c.list[c.list.length-1].ts;store.set('lastRead',lastRead);
+}
+function startChat(n){
+  if(chats[n])return;
+  const c=chats[n]={list:store.get('msgs:'+n,[]),stop:null};
+  c.stop=listen('chats/'+pairKey(me,n),tree=>{
+    const arr=Object.entries(isObj(tree)?tree:{})
+      .filter(([,m])=>isObj(m)&&(m.from===me||m.from===n))
+      .map(([id,m])=>({id,from:m.from,text:String(m.text||''),ts:Number(m.ts)||0}))
+      .sort((a,b)=>a.ts-b.ts||(a.id<b.id?-1:1));
+    c.list=arr;store.set('msgs:'+n,arr.slice(-300));
+    if(n===current){markRead(n);renderMsgs()}
+    renderList();
+  });
+}
+function stopChat(n){
+  if(chats[n]){chats[n].stop&&chats[n].stop();delete chats[n]}
+  delete pendingMsgs[n];
+}
+function syncContacts(names){
+  names=names.filter(n=>valid(n)&&n!==me).sort();
+  contactNames=names;store.set('contacts',names);
+  names.forEach(startChat);
+  Object.keys(chats).forEach(n=>{if(!names.includes(n)&&n!==current)stopChat(n)});
+  renderList();
 }
 
 /* ---------- rendering ---------- */
 function renderList(){
   const ul=$('#list');ul.textContent='';
-  if(!contacts.length){
-    const d=document.createElement('li');d.className='listEmpty';d.style.cursor='default';
+  if(!contactNames.length){
+    const d=document.createElement('li');d.className='listEmpty';
     d.textContent='No chats yet. Type a username above and tap Add.';
     ul.append(d);return;
   }
-  const last=n=>{const m=getMsgs(n);return m.length?m[m.length-1].ts:0};
-  [...contacts].sort((a,b)=>last(b.name)-last(a.name)).forEach(c=>{
-    const li=document.createElement('li');
-    if(c.name===current)li.className='active';
-    const dot=document.createElement('span');dot.className='dot'+(isOnline(c.name)?' on':'');
+  const last=n=>{const l=chats[n]?chats[n].list:[];return l.length?l[l.length-1].ts:0};
+  [...contactNames].sort((a,b)=>last(b)-last(a)).forEach(n=>{
+    const li=document.createElement('li');if(n===current)li.className='active';
+    const av=document.createElement('div');av.className='av';av.textContent=n[0].toUpperCase();
     const meta=document.createElement('div');meta.className='meta';
-    const nm=document.createElement('div');nm.className='nm';nm.textContent='@'+c.name;
+    const nm=document.createElement('div');nm.className='nm';nm.textContent='@'+n;
     const pv=document.createElement('div');pv.className='pv';
-    const m=getMsgs(c.name);pv.textContent=m.length?m[m.length-1].text:'No messages yet';
-    meta.append(nm,pv);li.append(dot,meta);
-    if(c.unread){const b=document.createElement('span');b.className='badge';b.textContent=c.unread;li.append(b)}
-    li.onclick=()=>openChat(c.name);
-    ul.append(li);
+    const l=chats[n]?chats[n].list:[];pv.textContent=l.length?l[l.length-1].text:'No messages yet';
+    meta.append(nm,pv);li.append(av,meta);
+    const u=unread(n);
+    if(u){const b=document.createElement('span');b.className='badge';b.textContent=u;li.append(b)}
+    li.onclick=()=>openChat(n);ul.append(li);
   });
 }
 function renderRoom(){
@@ -215,141 +280,116 @@ function renderRoom(){
   $('#empty').hidden=!!current;$('#room').hidden=!current;
   if(!current)return;
   $('#peerName').textContent='@'+current;
-  $('#peerState').textContent=isOnline(current)?'Online now':'Offline. Unsent messages retry when they come online.';
   renderMsgs();
 }
 function renderMsgs(){
   if(!current)return;
   const box=$('#msgs');box.textContent='';
-  const list=getMsgs(current);
-  if(!list.length){const n=document.createElement('div');n.className='noMsgs';n.textContent='Say hello.';box.append(n);return}
+  const list=viewList(current);
+  if(!list.length){const d=document.createElement('div');d.className='noMsgs';d.textContent='Say hello.';box.append(d);return}
   list.forEach(m=>{
+    const mine=m.from===me;
     const d=document.createElement('div');
-    d.className='msg'+(m.from==='me'?' me':'')+(m.state==='failed'?' failed':'');
+    d.className='msg'+(mine?' me':'')+(m.state==='failed'?' failed':'');
     d.append(document.createTextNode(m.text));
     const s=document.createElement('small');
     const t=new Date(m.ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-    s.textContent=m.from==='me'
-      ? t+(m.state==='failed'?' · not delivered, tap to retry':m.state==='delivered'?' ✓✓':m.state==='sent'?' ✓':' …')
-      : t;
+    s.textContent=mine?t+(m.state==='failed'?' · not sent, tap to retry':m.state==='sent'?' ✓':' …'):t;
     d.append(s);
-    if(m.state==='failed')d.onclick=()=>{m.state='pending';renderMsgs();deliver(current,m)};
+    if(m.state==='failed')d.onclick=()=>{m.state='pending';renderMsgs();push(current,m)};
     box.append(d);
   });
   box.scrollTop=box.scrollHeight;
 }
 
-/* ---------- messages ---------- */
-function addMsg(name,m){
-  const c=ensureContact(name);const list=getMsgs(name);
-  if(list.some(x=>x.id===m.id))return;
-  list.push(m);saveMsgs(name);
-  if(m.from==='them'&&name!==current){c.unread=(c.unread||0)+1;saveContacts();}
-  if(name===current)renderMsgs();
-  renderList();
-}
-async function deliver(name,m){
-  const c=await connectTo(name);
-  if(c){try{c.send({t:'msg',id:m.id,text:m.text});if(m.state!=='delivered')m.state='sent'}catch{m.state='failed'}}
-  else m.state='failed';
-  saveMsgs(name);if(name===current)renderMsgs();
+/* ---------- actions ---------- */
+async function push(n,m){
+  try{
+    await db('PATCH','',{
+      [`chats/${pairKey(me,n)}/${m.id}`]:{from:me,to:n,text:m.text,ts:m.ts},
+      [`contacts/${me}/${n}`]:true,
+      [`contacts/${n}/${me}`]:true
+    });
+    m.state='sent';
+  }catch{m.state='failed'}
+  if(n===current)renderMsgs();
 }
 function send(text){
-  const m={id:uid(),from:'me',text,ts:Date.now(),state:'pending'};
-  addMsg(current,m);deliver(current,m);
+  const n=current;
+  const m={id:uid(),from:me,text,ts:Date.now(),state:'pending'};
+  (pendingMsgs[n]=pendingMsgs[n]||[]).push(m);
+  renderMsgs();push(n,m);
 }
-
-/* ---------- connections ---------- */
-function bind(c){
-  const name=c.peer.startsWith(PREFIX)?c.peer.slice(PREFIX.length):'';
-  if(!valid(name)||name===me){c.close();return}
-  const ready=()=>{
-    conns[name]=c;ensureContact(name);renderList();if(name===current)renderRoom();
-    getMsgs(name).filter(m=>m.from==='me'&&m.state==='failed').forEach(m=>deliver(name,m));
-  };
-  c.open?ready():c.on('open',ready);
-  c.on('data',d=>{
-    if(!d||typeof d!=='object')return;
-    if(d.t==='msg'&&typeof d.text==='string'&&d.text.trim()){
-      const id=String(d.id||uid()).slice(0,40);
-      addMsg(name,{id,from:'them',text:d.text.slice(0,4000),ts:Date.now()});
-      try{c.send({t:'ack',id})}catch{}
-    }else if(d.t==='ack'){
-      const m=getMsgs(name).find(x=>x.id===d.id);
-      if(m){m.state='delivered';saveMsgs(name);if(name===current)renderMsgs()}
-    }
-  });
-  c.on('close',()=>{if(conns[name]===c)delete conns[name];renderList();if(name===current)renderRoom()});
-  c.on('error',()=>{});
-}
-function connectTo(name){
-  if(isOnline(name))return Promise.resolve(conns[name]);
-  if(pending[name])return pending[name];
-  if(!peer||!peer.open)return Promise.resolve(null);
-  pending[name]=new Promise(res=>{
-    let done=false;
-    const fin=v=>{if(done)return;done=true;delete pending[name];delete failHooks[name];res(v)};
-    const c=peer.connect(PREFIX+name,{reliable:true});
-    bind(c);
-    c.on('open',()=>fin(c));
-    c.on('error',()=>fin(null));
-    failHooks[name]=()=>fin(null);
-    setTimeout(()=>fin(null),9000);
-  });
-  return pending[name];
-}
-function pingContacts(){contacts.forEach(c=>{if(!isOnline(c.name))connectTo(c.name)})}
-
-function startPeer(){
-  if(peer){try{peer.destroy()}catch{}}
-  setStatus('connecting');
-  peer=new Peer(PREFIX+me);
-  peer.on('open',()=>{idRetries=0;setStatus('online');pingContacts();renderList()});
-  peer.on('connection',bind);
-  peer.on('disconnected',()=>{setStatus('reconnecting');setTimeout(()=>{try{peer.reconnect()}catch{}},2000)});
-  peer.on('error',e=>{
-    if(e.type==='unavailable-id'){
-      if(idRetries++<3){setStatus('reconnecting');setTimeout(startPeer,4000)}
-      else{stopPeer();showLogin('That username is in use right now. Pick another, or close the other tab or device using it.')}
-    }else if(e.type==='peer-unavailable'){
-      const m=/dropline-v1-([a-z0-9_]+)/.exec(e.message||'');
-      if(m&&failHooks[m[1]])failHooks[m[1]]();
-      const f=$('#addErr');if(m&&f.dataset.for===m[1])f.textContent='@'+m[1]+' is not online right now. They are added; messages will send when they open the app.';
-    }else if(['network','server-error','socket-error','socket-closed'].includes(e.type)){
-      setStatus('offline');clearTimeout(netTimer);netTimer=setTimeout(startPeer,5000);
-    }
-  });
-}
-function stopPeer(){
-  clearTimeout(netTimer);
-  Object.values(conns).forEach(c=>{try{c.close()}catch{}});
-  Object.keys(conns).forEach(k=>delete conns[k]);
-  if(peer){try{peer.destroy()}catch{}peer=null}
-}
-
-/* ---------- actions ---------- */
-function openChat(name){
-  current=name;const c=ensureContact(name);c.unread=0;saveContacts();
+function openChat(n){
+  current=n;
+  if(!contactNames.includes(n))contactNames=[...contactNames,n].sort();
+  startChat(n);markRead(n);
   renderList();renderRoom();
-  connectTo(name);
   if(matchMedia('(min-width:701px)').matches)$('#input').focus();
 }
-function addContact(raw,fromLink){
+async function addContact(raw){
   const n=raw.trim().toLowerCase().replace(/^@/,'');
-  const err=$('#addErr');err.dataset.for=n;err.textContent='';
+  const err=$('#addErr');err.textContent='';
   if(!valid(n)){err.textContent='Usernames are 3–20 letters, numbers or underscores.';return}
   if(n===me){err.textContent='That is your own username.';return}
-  openChat(n);
+  try{
+    const u=await db('GET','users/'+n);
+    if(!u){err.textContent='No user named @'+n+'. Check the spelling.';return}
+    await db('PUT',`contacts/${me}/${n}`,true);
+    openChat(n);
+  }catch(e){err.textContent=dbError(e)}
+}
+function dbError(e){
+  return e&&(e.status===401||e.status===403)
+    ?'The database is blocking access. In Firebase, open Realtime Database, then Rules, and allow read and write.'
+    :'Could not reach the database. Check your connection.';
 }
 
-$('#loginForm').onsubmit=e=>{
-  e.preventDefault();
+/* ---------- auth ---------- */
+async function auth(mode){
   const n=$('#nameInput').value.trim().toLowerCase().replace(/^@/,'');
-  if(!valid(n)){$('#loginErr').textContent='Use 3–20 letters, numbers or underscores.';return}
-  me=n;store.set('me',me);idRetries=0;
-  showApp();startPeer();
-};
-$('#logout').onclick=()=>{stopPeer();current=null;showLogin('')};
+  const pw=$('#pwInput').value;
+  const err=m=>{$('#loginErr').textContent=m};
+  err('');
+  if(!valid(n))return err('Username must be 3–20 letters, numbers or underscores.');
+  if(pw.length<4)return err('Password needs at least 4 characters.');
+  const btns=[$('#loginBtn'),$('#signupBtn')];btns.forEach(b=>b.disabled=true);
+  try{
+    const u=await db('GET','users/'+n);
+    if(mode==='login'){
+      if(!isObj(u)||u.password!==hashPw(pw))return err('Wrong username or password.');
+    }else{
+      if(u)return err('That username is taken.');
+      await db('PUT','users/'+n,{password:hashPw(pw),createdAt:Date.now()});
+    }
+    me=n;store.set('me',me);enter();
+  }catch(e){err(dbError(e))}
+  finally{btns.forEach(b=>b.disabled=false)}
+}
+function enter(){
+  $('#login').hidden=true;$('#app').hidden=false;
+  $('#who').textContent='@'+me;
+  current=null;
+  syncContacts(store.get('contacts',[]));
+  renderRoom();
+  stopContacts=listen('contacts/'+me,t=>syncContacts(isObj(t)?Object.keys(t):[]),setStatus);
+  if(wantAdd&&wantAdd!==me){addContact(wantAdd)}
+  wantAdd=null;
+}
+function signOut(){
+  stopContacts&&stopContacts();stopContacts=null;
+  Object.keys(chats).forEach(stopChat);
+  try{Object.keys(localStorage).filter(k=>/^dropline:(msgs:|contacts|lastRead)/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}
+  Object.keys(lastRead).forEach(k=>delete lastRead[k]);
+  contactNames=[];current=null;
+  store.del('me');const old=me;me=null;
+  showLogin('');$('#nameInput').value=old||'';
+}
+
+/* ---------- events ---------- */
+$('#loginForm').onsubmit=e=>{e.preventDefault();auth('login')};
+$('#signupBtn').onclick=()=>auth('signup');
+$('#logout').onclick=signOut;
 $('#addForm').onsubmit=e=>{e.preventDefault();addContact($('#addInput').value);$('#addInput').value=''};
 $('#invite').onclick=async()=>{
   const link=location.href.split('#')[0]+'#add='+me;
@@ -370,39 +410,27 @@ $('#input').addEventListener('input',e=>{
   const t=e.target;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,144)+'px';
 });
 $('#export').onclick=()=>{
-  const blob=new Blob([JSON.stringify(getMsgs(current),null,2)],{type:'application/json'});
+  const blob=new Blob([JSON.stringify(viewList(current),null,2)],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);
   a.download='chat-'+current+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
-$('#clear').onclick=()=>{
-  if(!confirm('Delete all saved messages with @'+current+' from this device?'))return;
-  msgCache[current]=[];saveMsgs(current);renderMsgs();renderList();
+$('#clear').onclick=async()=>{
+  if(!confirm('Delete all messages with @'+current+' from the database? This removes them for both of you.'))return;
+  try{await db('DELETE','chats/'+pairKey(me,current))}catch(e){alert(dbError(e))}
 };
-$('#remove').onclick=()=>{
-  if(!confirm('Remove @'+current+' and their saved messages from this device?'))return;
-  const n=current;
-  if(conns[n]){try{conns[n].close()}catch{}delete conns[n]}
-  contacts=contacts.filter(c=>c.name!==n);saveContacts();
-  delete msgCache[n];store.del('msgs:'+n);
-  current=null;renderList();renderRoom();
+$('#remove').onclick=async()=>{
+  if(!confirm('Remove @'+current+' from your chat list? Messages stay in the database.'))return;
+  const n=current;current=null;
+  contactNames=contactNames.filter(x=>x!==n);stopChat(n);store.del('msgs:'+n);
+  renderList();renderRoom();
+  try{await db('DELETE',`contacts/${me}/${n}`)}catch{}
 };
 
 /* ---------- boot ---------- */
-setInterval(()=>{if(peer&&peer.open)pingContacts()},20000);
-addEventListener('beforeunload',()=>{try{peer&&peer.destroy()}catch{}});
-const linkMatch=/^#add=([a-z0-9_]{3,20})$/i.exec(location.hash);
-const linked=linkMatch?linkMatch[1].toLowerCase():null;
-if(linkMatch)history.replaceState(null,'',location.pathname+location.search);
-
-if(me&&valid(me)){
-  showApp();startPeer();
-  if(linked&&linked!==me)openChat(linked);
-}else{
-  me=null;showLogin('');
-  if(linked)$('#loginErr').textContent='Pick a username to start chatting with @'+linked+'.';
-  const orig=$('#loginForm').onsubmit;
-  $('#loginForm').onsubmit=e=>{orig(e);if(me&&linked&&linked!==me)openChat(linked)};
-}
+const m=/^#add=([a-z0-9_]{3,20})$/i.exec(location.hash);
+if(m){wantAdd=m[1].toLowerCase();history.replaceState(null,'',location.pathname+location.search)}
+if(me&&valid(me))enter();
+else{me=null;showLogin('');if(wantAdd)$('#loginErr').textContent='Log in or create an account to chat with @'+wantAdd+'.'}
 })();
 </script>
 <script>
