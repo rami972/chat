@@ -141,17 +141,19 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
 <body>
 
 <div id="login" hidden>
-  <form id="loginForm" autocomplete="off">
+  <form id="loginForm" novalidate>
     <h1 class="brand">Dropline</h1>
-    <p>Pick a username and password. Friends find you by username.</p>
-    <input id="nameInput" placeholder="Username" maxlength="20" autocapitalize="none" spellcheck="false" aria-label="Username">
-    <input id="pwInput" type="password" placeholder="Password" maxlength="64" aria-label="Password">
+    <p id="loginSub"></p>
+    <input id="emailInput" type="email" placeholder="Email" autocomplete="email" autocapitalize="none" spellcheck="false" aria-label="Email">
+    <input id="nameInput" placeholder="Username" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" aria-label="Username" hidden>
+    <input id="pwInput" type="password" placeholder="Password" maxlength="64" autocomplete="current-password" aria-label="Password">
     <div class="err" id="loginErr"></div>
     <div class="row">
       <button class="primary" id="loginBtn">Log in</button>
       <button type="button" id="signupBtn">Create account</button>
     </div>
-    <p style="font-size:.85rem">Usernames: 3–20 letters, numbers or underscores.</p>
+    <button type="button" class="ghost" id="forgotBtn">Forgot password?</button>
+    <p id="loginHint" style="font-size:.85rem" hidden>Usernames: 3–20 letters, numbers or underscores.</p>
   </form>
 </div>
 
@@ -228,9 +230,9 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amber);o
 (()=>{
 /* ================= CONFIG ================= */
 const DB='https://redin-4466a-default-rtdb.firebaseio.com';
-// Passwords are stored as plain strings for now. To hash later, change only this function
-// (for example SHA-256 via crypto.subtle) and every login/signup will use it.
-const hashPw=p=>p;
+// Firebase Web API key (Firebase console > Project settings > General > Web API key,
+// or "current_key" in google-services.json). Email/Password must be enabled in Authentication.
+const API_KEY='PASTE_API_KEY';
 // Cloudinary (files and voice messages). Unsigned uploads need an unsigned upload preset
 // with this exact name: Cloudinary Settings > Upload > Upload presets > Add, Signing mode: Unsigned.
 const CLOUD='ynfhp25z';
@@ -255,14 +257,41 @@ const store={
   del(k){try{localStorage.removeItem('dropline:'+k)}catch{}}
 };
 
-/* ---------- Realtime Database over REST ---------- */
+/* ---------- Firebase Auth (REST) + Realtime Database over REST ---------- */
+let sess=store.get('sess',null);   // {uid,name,refresh}
+let tok=null,tokExp=0,refreshP=null;
+async function fbPost(url,body,form){
+  const r=await fetch(url,{method:'POST',headers:{'Content-Type':form?'application/x-www-form-urlencoded':'application/json'},body:form?body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){const e=new Error((j.error&&(j.error.message||j.error))||'error');e.fb=true;throw e}
+  return j;
+}
+const idt=(p,b)=>fbPost(`https://identitytoolkit.googleapis.com/v1/accounts:${p}?key=${API_KEY}`,b);
+function getToken(){
+  if(!sess)return Promise.resolve(null);
+  if(tok&&Date.now()<tokExp-60000)return Promise.resolve(tok);
+  if(!refreshP)refreshP=(async()=>{
+    try{
+      const j=await fbPost(`https://securetoken.googleapis.com/v1/token?key=${API_KEY}`,
+        'grant_type=refresh_token&refresh_token='+encodeURIComponent(sess.refresh),true);
+      tok=j.id_token;tokExp=Date.now()+Number(j.expires_in||3600)*1000;
+      if(j.refresh_token&&j.refresh_token!==sess.refresh){sess.refresh=j.refresh_token;store.set('sess',sess)}
+      return tok;
+    }catch(e){
+      if(e.fb&&sess)signOut('Session expired. Log in again.');
+      throw e;
+    }finally{refreshP=null}
+  })();
+  return refreshP;
+}
 async function db(method,path,body){
-  const r=await fetch(`${DB}/${path}.json`,{method,body:body===undefined?undefined:JSON.stringify(body)});
+  const t=await getToken();
+  const r=await fetch(`${DB}/${path}.json${t?'?auth='+t:''}`,{method,body:body===undefined?undefined:JSON.stringify(body)});
   if(!r.ok){const e=new Error('db '+r.status);e.status=r.status;throw e}
   return r.json();
 }
 function listen(path,cb,onState){
-  let tree=null;
+  let tree=null,es=null,closed=false,retry=null;
   const put=(p,data)=>{
     if(p==='/'){tree=data;return}
     const keys=p.split('/').filter(Boolean);
@@ -272,31 +301,57 @@ function listen(path,cb,onState){
     const k=keys[keys.length-1];
     if(data===null)delete o[k];else o[k]=data;
   };
-  const es=new EventSource(`${DB}/${path}.json`);
-  es.addEventListener('put',e=>{const m=JSON.parse(e.data);put(m.path,m.data);cb(tree)});
-  es.addEventListener('patch',e=>{
-    const m=JSON.parse(e.data);const base=m.path==='/'?'':m.path;
-    for(const [k,v] of Object.entries(m.data||{}))put(base+'/'+k,v);
-    cb(tree);
-  });
-  es.onopen=()=>onState&&onState(true);
-  es.onerror=()=>onState&&onState(false);
-  return()=>es.close();
+  const open=async()=>{
+    clearTimeout(retry);
+    let t=null;
+    try{t=await getToken()}catch{}
+    if(closed)return;
+    const s=es=new EventSource(`${DB}/${path}.json${t?'?auth='+t:''}`);
+    s.addEventListener('put',e=>{const m=JSON.parse(e.data);put(m.path,m.data);cb(tree)});
+    s.addEventListener('patch',e=>{
+      const m=JSON.parse(e.data);const base=m.path==='/'?'':m.path;
+      for(const [k,v] of Object.entries(m.data||{}))put(base+'/'+k,v);
+      cb(tree);
+    });
+    s.addEventListener('auth_revoked',()=>{s.close();tok=null;open()});
+    s.onopen=()=>onState&&onState(true);
+    s.onerror=()=>{
+      onState&&onState(false);
+      if(s.readyState===2){s.close();if(!closed)retry=setTimeout(open,3000)}
+    };
+  };
+  open();
+  return()=>{closed=true;clearTimeout(retry);es&&es.close()};
 }
 
 /* ---------- state ---------- */
-let me=store.get('me',null);
+let me=null;
 let current=null, contactNames=[], stopContacts=null, wantAdd=null;
 const chats={};            // name -> {list, stop}
 const pendingMsgs={};      // name -> unsent/unconfirmed messages
 const lastRead=store.get('lastRead',{});
 
 /* ---------- screens ---------- */
+let mode='login';
+function setMode(m){
+  mode=m;
+  const L=m==='login',S=m==='signup',P=m==='pick';
+  $('#emailInput').hidden=P;$('#pwInput').hidden=P;$('#nameInput').hidden=L;
+  $('#forgotBtn').hidden=!L;$('#loginHint').hidden=L;
+  $('#loginBtn').textContent=L?'Log in':S?'Create account':'Continue';
+  $('#signupBtn').textContent=L?'Create account':S?'I have an account':'Sign out';
+  $('#loginSub').textContent=L?'Log in with your email and password.'
+    :S?'Sign up with email, then pick a username. Friends find you by username.'
+    :'Pick a username to finish setting up. Friends find you by it.';
+  $('#pwInput').autocomplete=S?'new-password':'current-password';
+  $('#loginErr').textContent='';
+  (P||(!L&&$('#emailInput').value)?$('#nameInput'):$('#emailInput')).focus();
+}
 function showLogin(err){
   $('#app').hidden=true;$('#login').hidden=false;
+  $('#emailInput').value=store.get('email','');$('#pwInput').value='';$('#nameInput').value='';
+  setMode('login');
   $('#loginErr').textContent=err||'';
-  $('#nameInput').value=me||'';$('#pwInput').value='';
-  $('#nameInput').focus();
 }
 function setStatus(ok){
   $('#statusText').textContent=ok?'online':'reconnecting';
@@ -458,25 +513,83 @@ function dbError(e){
 }
 
 /* ---------- auth ---------- */
-async function auth(mode){
-  const n=$('#nameInput').value.trim().toLowerCase().replace(/^@/,'');
+const FB_ERR={
+  EMAIL_EXISTS:'That email already has an account. Log in instead.',
+  INVALID_LOGIN_CREDENTIALS:'Wrong email or password.',INVALID_PASSWORD:'Wrong email or password.',
+  EMAIL_NOT_FOUND:'No account with that email.',INVALID_EMAIL:'Enter a valid email.',
+  MISSING_PASSWORD:'Enter your password.',WEAK_PASSWORD:'Password needs at least 6 characters.',
+  USER_DISABLED:'This account is disabled.',
+  TOO_MANY_ATTEMPTS_TRY_LATER:'Too many attempts. Wait a bit and try again.',
+  OPERATION_NOT_ALLOWED:'Email/Password sign-in is not enabled in Firebase Authentication.'
+};
+function authError(e){
+  if(e.taken)return 'That username is taken.';
+  if(e.fb){
+    const k=Object.keys(FB_ERR).find(k=>e.message.startsWith(k));
+    if(k)return FB_ERR[k];
+    if(/API key/i.test(e.message))return 'API key is invalid. Check API_KEY in the CONFIG block.';
+    if(/blocked/i.test(e.message))return 'This API key is blocked for web use. Use the Web API key from Firebase project settings.';
+    return e.message;
+  }
+  if(e.status)return dbError(e);
+  return 'Could not reach the server. Check your connection.';
+}
+function setSess(j,name){
+  sess={uid:j.localId,name,refresh:j.refreshToken};
+  tok=j.idToken;tokExp=Date.now()+Number(j.expiresIn||3600)*1000;
+  store.set('sess',sess);
+}
+async function claim(n){
+  const u=await db('GET','users/'+n);
+  if(isObj(u)&&u.uid!==sess.uid){const e=new Error('taken');e.taken=true;throw e}
+  await db('PUT','users/'+n,{uid:sess.uid,createdAt:Date.now()});
+  await idt('update',{idToken:await getToken(),displayName:n,returnSecureToken:false});
+  sess.name=n;store.set('sess',sess);
+}
+async function auth(){
+  const err=m=>{$('#loginErr').textContent=m};err('');
+  const email=$('#emailInput').value.trim().toLowerCase();
   const pw=$('#pwInput').value;
-  const err=m=>{$('#loginErr').textContent=m};
-  err('');
-  if(!valid(n))return err('Username must be 3–20 letters, numbers or underscores.');
-  if(pw.length<4)return err('Password needs at least 4 characters.');
-  const btns=[$('#loginBtn'),$('#signupBtn')];btns.forEach(b=>b.disabled=true);
+  const n=$('#nameInput').value.trim().toLowerCase().replace(/^@/,'');
+  if(API_KEY.startsWith('PASTE'))return err('Set API_KEY in the CONFIG block of this file.');
+  if(mode!=='pick'){
+    if(!/^\S+@\S+\.\S+$/.test(email))return err('Enter a valid email.');
+    if(pw.length<6)return err('Password needs at least 6 characters.');
+  }
+  if(mode!=='login'&&!valid(n))return err('Username must be 3–20 letters, numbers or underscores.');
+  const btns=[$('#loginBtn'),$('#signupBtn'),$('#forgotBtn')];btns.forEach(b=>b.disabled=true);
   try{
-    const u=await db('GET','users/'+n);
     if(mode==='login'){
-      if(!isObj(u)||u.password!==hashPw(pw))return err('Wrong username or password.');
-    }else{
-      if(u)return err('That username is taken.');
-      await db('PUT','users/'+n,{password:hashPw(pw),createdAt:Date.now()});
+      const j=await idt('signInWithPassword',{email,password:pw,returnSecureToken:true});
+      setSess(j,j.displayName||'');store.set('email',email);
+    }else if(mode==='signup'){
+      const j=await idt('signUp',{email,password:pw,returnSecureToken:true});
+      setSess(j,'');store.set('email',email);
     }
-    me=n;store.set('me',me);enter();
-  }catch(e){err(dbError(e))}
-  finally{btns.forEach(b=>b.disabled=false)}
+    if(!valid(sess.name)){
+      if(mode==='login'){setMode('pick');return}
+      try{await claim(n)}catch(e){
+        if(e.taken&&mode==='signup'){
+          await idt('delete',{idToken:await getToken()}).catch(()=>{});
+          sess=null;tok=null;store.del('sess');
+        }
+        throw e;
+      }
+    }
+    me=sess.name;enter();
+  }catch(e){
+    if(sess&&!valid(sess.name)&&mode!=='pick')setMode('pick');
+    err(authError(e));
+  }finally{btns.forEach(b=>b.disabled=false)}
+}
+async function resetPw(){
+  const email=$('#emailInput').value.trim().toLowerCase();
+  const err=m=>{$('#loginErr').textContent=m};
+  if(!/^\S+@\S+\.\S+$/.test(email))return err('Type your email above first.');
+  if(API_KEY.startsWith('PASTE'))return err('Set API_KEY in the CONFIG block of this file.');
+  err('');
+  try{await idt('sendOobCode',{requestType:'PASSWORD_RESET',email});toast('Reset link sent. Check your email.')}
+  catch(e){err(authError(e))}
 }
 function enter(){
   $('#login').hidden=true;$('#app').hidden=false;
@@ -489,7 +602,7 @@ function enter(){
   if(wantAdd&&wantAdd!==me){addContact(wantAdd)}
   wantAdd=null;
 }
-function signOut(){
+function signOut(msg){
   if(call)hangup();
   stopRec(true);
   stopIncoming&&stopIncoming();stopIncoming=null;seenCalls.clear();
@@ -498,8 +611,8 @@ function signOut(){
   try{Object.keys(localStorage).filter(k=>/^dropline:(msgs:|contacts|lastRead)/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}
   Object.keys(lastRead).forEach(k=>delete lastRead[k]);
   contactNames=[];current=null;
-  store.del('me');const old=me;me=null;
-  showLogin('');$('#nameInput').value=old||'';
+  sess=null;tok=null;tokExp=0;store.del('sess');me=null;
+  showLogin(typeof msg==='string'?msg:'');
 }
 
 /* ---------- calls: WebRTC audio/video, signaling through the database ---------- */
@@ -962,9 +1075,10 @@ $('#room').addEventListener('drop',e=>{
 });
 
 /* ---------- events ---------- */
-$('#loginForm').onsubmit=e=>{e.preventDefault();auth('login')};
-$('#signupBtn').onclick=()=>auth('signup');
-$('#logout').onclick=signOut;
+$('#loginForm').onsubmit=e=>{e.preventDefault();auth()};
+$('#signupBtn').onclick=()=>{if(mode==='pick')signOut('');else setMode(mode==='login'?'signup':'login')};
+$('#forgotBtn').onclick=resetPw;
+$('#logout').onclick=()=>signOut('');
 $('#addForm').onsubmit=e=>{e.preventDefault();addContact($('#addInput').value);$('#addInput').value=''};
 $('#invite').onclick=async()=>{
   const link=location.href.split('#')[0]+'#add='+me;
@@ -1004,8 +1118,13 @@ $('#remove').onclick=async()=>{
 /* ---------- boot ---------- */
 const m=/^#add=([a-z0-9_]{3,20})$/i.exec(location.hash);
 if(m){wantAdd=m[1].toLowerCase();history.replaceState(null,'',location.pathname+location.search)}
-if(me&&valid(me))enter();
-else{me=null;showLogin('');if(wantAdd)$('#loginErr').textContent='Log in or create an account to chat with @'+wantAdd+'.'}
+store.del('me');
+if(sess&&valid(sess.name)){me=sess.name;enter()}
+else{
+  showLogin('');
+  if(sess)setMode('pick');
+  else if(wantAdd)$('#loginErr').textContent='Log in or create an account to chat with @'+wantAdd+'.';
+}
 })();
 </script>
 <script>
