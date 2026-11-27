@@ -241,9 +241,19 @@ const MAX_MB=100;
 // Calls use WebRTC. STUN alone works on most home and Wi-Fi networks. For calls over
 // mobile data or strict networks, add a TURN server below (media is relayed through it).
 const ICE_SERVERS=[
-  {urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']}
-  // ,{urls:'turn:your.turn.host:3478',username:'USER',credential:'PASS'}
+  {urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']},
+  {urls:[
+    'turn:standard.relay.metered.ca:80',
+    'turn:standard.relay.metered.ca:80?transport=tcp',
+    'turn:standard.relay.metered.ca:443',
+    'turns:standard.relay.metered.ca:443?transport=tcp'
+  ],username:'4edff55ad56bbdb97e23a945',credential:'sL06WpFzbNA/2/BO'}
 ];
+// Free TURN relay (needed for calls over mobile data / different networks):
+// sign up free at metered.ca > Open Relay, then paste your app name (the part before
+// .metered.live) and your API key here. Credentials are fetched at call time.
+const METERED_APP='';
+const METERED_KEY='';
 /* ========================================== */
 
 const $=s=>document.querySelector(s);
@@ -687,7 +697,7 @@ function renderCall(){
   else if(c.state==='active')note=fmt((Date.now()-c.startedAt)/1000);
   else if(inRing)note='Incoming '+c.kind+' call';
   else if(c.state==='ringing')note='Calling…';
-  else note='Connecting…';
+  else note='Connecting…'+(c.pc?' ('+c.pc.iceConnectionState+')':'');
   $('#callNote').textContent=note;
   $('#cAccept').hidden=!inRing;$('#cDecline').hidden=!inRing;
   $('#cEnd').hidden=inRing;$('#cMute').hidden=inRing;
@@ -704,8 +714,25 @@ async function openMedia(c){
 }
 function stopMedia(c){if(c.local)c.local.getTracks().forEach(t=>t.stop())}
 
-function makePc(c){
-  const pc=new RTCPeerConnection({iceServers:ICE_SERVERS});
+let iceCache=null;
+async function getIce(){
+  if(iceCache&&Date.now()<iceCache.exp)return iceCache.list;
+  if(METERED_APP&&METERED_KEY){
+    try{
+      const r=await fetch(`https://${METERED_APP}.metered.live/api/v1/turn/credentials?apiKey=${METERED_KEY}`);
+      if(r.ok){
+        const j=await r.json();
+        if(Array.isArray(j)&&j.length){iceCache={list:j.concat(ICE_SERVERS),exp:Date.now()+30*60000};return iceCache.list}
+      }
+    }catch{}
+  }
+  return ICE_SERVERS;
+}
+const hasTurn=l=>l.some(x=>[].concat(x.urls||[]).some(u=>/^turns?:/i.test(u)));
+function makePc(c,ice){
+  const pc=new RTCPeerConnection({iceServers:ice});
+  c.turn=hasTurn(ice);
+  pc.oniceconnectionstatechange=()=>{if(call===c)renderCall()};
   c.pc=pc;c.remote=new MediaStream();
   pc.onicecandidate=e=>{if(e.candidate)sendIce(c,e.candidate.toJSON())};
   pc.ontrack=e=>{
@@ -798,7 +825,7 @@ function end(c,reason,msg){
 function fail(c){
   if(call!==c)return;
   if(c.created)signalStatus(c,'ended');
-  end(c,'failed');
+  end(c,'failed',c.turn===false?'Call failed: no TURN relay set. Add METERED_APP and METERED_KEY.':undefined);
 }
 function logCall(c,reason,secs){
   const k=c.kind==='video'?'Video':'Audio';
@@ -821,7 +848,7 @@ async function startCall(kind){
   try{
     await openMedia(c);
     if(call!==c){stopMedia(c);return}
-    makePc(c);
+    makePc(c,await getIce());
     c.local.getTracks().forEach(t=>c.pc.addTrack(t,c.local));
     const offer=await c.pc.createOffer();
     await c.pc.setLocalDescription(offer);
@@ -874,7 +901,7 @@ async function acceptCall(){
   try{
     await openMedia(c);
     if(call!==c){stopMedia(c);return}
-    makePc(c);
+    makePc(c,await getIce());
     c.local.getTracks().forEach(t=>c.pc.addTrack(t,c.local));
     await applyRemote(c,c.offer);
     const ans=await c.pc.createAnswer();
